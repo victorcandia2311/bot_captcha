@@ -345,6 +345,12 @@ def procesar_excel_con_pandas(
                 continue
 
             numero = str(valor_raw).strip()
+            # Saltar si la Columna B ya tiene un resultado válido
+            resultado_previo = str(fila[col_op]).strip()
+            if resultado_previo and not resultado_previo.startswith(("Error", "Sin resultado", "No encontrado")):
+                log(f"[{idx + 1}/{total}] Número {numero} ya consultado ({resultado_previo}), se omite.")
+                continue
+
             log(f"[{idx + 1}/{total}] Consultando número: {numero}")
 
             try:
