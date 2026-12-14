@@ -1,0 +1,24 @@
+# Entornos virtuales
+.venv/
+.venv-1/
+venv/
+env/
+
+# Caché y compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Credenciales y variables de entorno
+.env
+.env.*
+
+# Archivos Excel y salidas de prueba
+*.xlsx
+*.xls
+*.csv
+
+# Archivos temporales y del sistema / editor
+.DS_Store
+Thumbs.db
+*.log
