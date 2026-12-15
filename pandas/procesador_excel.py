@@ -75,7 +75,11 @@ def escribir_numero(
     try:
         campo = wait.until(EC.element_to_be_clickable(SELECTORES["input_numero"]))
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", campo)
-        campo.click()
+        try:
+            campo.click()
+        except Exception:
+            driver.execute_script("arguments[0].click();", campo)
+            
         campo.send_keys(Keys.CONTROL, "a")
         campo.send_keys(Keys.BACKSPACE)
         campo.send_keys(str(numero))
@@ -230,16 +234,23 @@ def alcanzo_limite_diario(driver: webdriver.Chrome) -> bool:
         "return (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : '';"
     )
     frases_limite = (
+        "dispone de 0 nuevas búsquedas",
+        "dispone de 0 nuevas busquedas",
+        "0 nuevas búsquedas",
+        "0 nuevas busquedas",
         "límite de consultas",
         "limite de consultas",
-        "0 consultas",
         "máximo de consultas",
         "maximo de consultas",
-        "superado el límite",
-        "superado el limite",
     )
     return any(frase in texto_pagina for frase in frases_limite)
 
+def bloque_numeracion_limitado(driver: webdriver.Chrome) -> bool:
+    """Detecta si la CNMC bloqueó temporalmente el bloque de numeración."""
+    texto_pagina = driver.execute_script(
+        "return (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : '';"
+    )
+    return "demasiadas consultas para este bloque" in texto_pagina
 
 def consultar_numero(
     driver: webdriver.Chrome,
@@ -296,6 +307,7 @@ def consultar_numero(
     try:
         espera_res.until(
             lambda d: alcanzo_limite_diario(d)
+            or bloque_numeracion_limitado(d)
             or any(
                 num_limpio in (t.text or "") and "Operador actual:" in (t.text or "")
                 for t in d.find_elements(*SELECTORES["tarjeta_resultado"])
