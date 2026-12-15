@@ -224,6 +224,22 @@ def parsear_tarjeta_resultado(tarjeta) -> str:
 
     return "No encontrado / Revisar pantalla"
 
+def alcanzo_limite_diario(driver: webdriver.Chrome) -> bool:
+    """Comprueba si la web de la CNMC muestra un aviso de límite de consultas alcanzado."""
+    texto_pagina = driver.execute_script(
+        "return (document.body && document.body.innerText) ? document.body.innerText.toLowerCase() : '';"
+    )
+    frases_limite = (
+        "límite de consultas",
+        "limite de consultas",
+        "0 consultas",
+        "máximo de consultas",
+        "maximo de consultas",
+        "superado el límite",
+        "superado el limite",
+    )
+    return any(frase in texto_pagina for frase in frases_limite)
+
 
 def consultar_numero(
     driver: webdriver.Chrome,
@@ -236,10 +252,14 @@ def consultar_numero(
     driver.get(CONFIG["url"])
     time.sleep(CONFIG["espera_red"])
 
+    # 1. Revisar si al cargar la página ya marca límite alcanzado (antes de gastar 2Captcha)
+    if alcanzo_limite_diario(driver):
+        return "LIMITE_DIARIO"
+    
     if not escribir_numero(driver, wait, numero, log):
         return "Error: campo número no encontrado"
 
-    # 1. PRIMERO hacer clic en 'Buscar' para que Vue active el widget Turnstile
+    # 2. Hacer clic en 'Buscar' para que Vue active el widget Turnstile
     try:
         hacer_clic_buscar(driver, wait, log)
         time.sleep(2)  # Dar tiempo a que aparezca el reto Turnstile
@@ -247,7 +267,11 @@ def consultar_numero(
         log(f"  -> [AVISO] No se pudo pulsar 'Buscar': {exc}")
         return "Error al pulsar Buscar"
 
-    # 2. DESPUÉS detectar el sitekey, pedir el token a 2Captcha e inyectarlo/ejecutar callback
+    # 3. Revisar si al pulsar Buscar saltó el aviso de límite diario
+    if alcanzo_limite_diario(driver):
+        return "LIMITE_DIARIO"
+
+    # 4. DESPUÉS detectar el sitekey, pedir el token a 2Captcha e inyectarlo/ejecutar callback
     sitekey = obtener_sitekey_turnstile(driver)
     if sitekey:
         for intento in range(1, CONFIG["max_intentos"] + 1):
@@ -266,18 +290,23 @@ def consultar_numero(
     else:
         log("  -> [AVISO] No se detectó sitekey.")
 
-    # 3. Esperar la tarjeta con el resultado (el resto de tu función sigue igual)
+    # 5. Esperar la tarjeta con el resultado O cortar al instante si sale aviso de límite diario
     num_limpio = str(numero).strip()
     espera_res = WebDriverWait(driver, CONFIG["espera_resultado"])
     try:
         espera_res.until(
-            lambda d: any(
+            lambda d: alcanzo_limite_diario(d)
+            or any(
                 num_limpio in (t.text or "") and "Operador actual:" in (t.text or "")
                 for t in d.find_elements(*SELECTORES["tarjeta_resultado"])
             )
         )
     except TimeoutException:
         log("  -> [AVISO] Tiempo de espera agotado esperando la tarjeta del número.")
+
+    #Si salio until porque apareció el límite diario, cortar de inmediato
+    if alcanzo_limite_diario(driver):
+        return "LIMITE_DIARIO"
 
     tarjetas = driver.find_elements(*SELECTORES["tarjeta_resultado"])
     coincidentes = [
@@ -287,6 +316,7 @@ def consultar_numero(
     if coincidentes:
         return parsear_tarjeta_resultado(coincidentes[-1])
 
+    # Buscar otros mensajes de error puntuales en la página
     cuerpo = (driver.find_element(By.TAG_NAME, "body").text or "").strip()
     for linea in cuerpo.splitlines():
         linea_limpia = linea.strip()
@@ -358,6 +388,11 @@ def procesar_excel_con_pandas(
             except Exception as exc:
                 operador = f"Error fila: {type(exc).__name__}"
                 log(f"  -> [AVISO] Excepción en fila {idx + 1}: {repr(exc)}")
+
+            # Si se alcanzó el límite de 100 consultas, detener sin sobrescribir la fila
+            if operador == "LIMITE_DIARIO":
+                log("[ALTO] Se alcanzó el límite de 100 consultas diarias de la CNMC. Proceso detenido.")
+                break
 
             log(f"[{idx + 1}/{total}] Operador: {operador}")
 
